@@ -1,6 +1,6 @@
 ---
 name: dotnet10-migration
-description: "Мигрирует приложения и библиотеки .NET на .NET 10. Использовать при запросах «обнови .NET 5 до .NET 10», «переведи .NET 8 на .NET 10», «мигрируй netstandard на .NET 10», «обнови TargetFramework» или при подготовке плана такой миграции."
+description: "Мигрирует приложения и библиотеки с предыдущих версий .NET на .NET 10. Использовать при запросах «обнови .NET 5/6/7/8/9 до .NET 10», «обнови .NET Core до .NET 10», «мигрируй netstandard на .NET 10», «обнови TargetFramework» или при подготовке плана такой миграции."
 ---
 
 # Миграция проектов на .NET 10
@@ -17,8 +17,14 @@ description: "Мигрирует приложения и библиотеки .N
    Не создавай commit/push без прямой просьбы.
 2. Найди все проекты решения, включая тесты, инструменты, shared projects и
    проекты, которые подключаются через `ProjectReference`. Сверь значения
-   `TargetFramework`/`TargetFrameworks` и условия в проектах, `Directory.Build.*`,
-   `Directory.Packages.props`, `global.json`, `NuGet.config` и lock-файлах.
+   `TargetFramework`/`TargetFrameworks`, `<LangVersion>` и `<Nullable>` в проектах
+   и `Directory.Build.props`/`Directory.Build.targets`; проверь
+   `Directory.Packages.props`, `global.json`, `NuGet.config`, `.config/dotnet-tools.json`
+   и lock-файлы. Устаревший `<LangVersion>` может ограничить язык относительно
+   версии, задаваемой новым TFM. Убирай или меняй его только после проверки всех
+   target frameworks и требований проекта; не используй `latest` как замену
+   предсказуемой версии. Сохраняй намеренную настройку `<Nullable>` и учитывай
+   nullable warnings при оценке миграции.
 3. Определи, какие проекты являются запускаемыми приложениями, тестами,
    библиотеками или NuGet-пакетами. Для библиотек выясни реальные целевые
    платформы потребителей и обязательные контракты поддержки; не угадывай их по
@@ -37,19 +43,21 @@ upgrade. Это необязательный помощник, не источн
 
 ## 2. Выбери целевой TFM
 
-### Приложения на .NET 5 или .NET 8
+### Приложения на предыдущих версиях .NET / .NET Core
 
-Для приложения, которое должно работать на .NET 10, целевой TFM — `net10.0`.
+Для приложений на .NET 5–9, которые должны работать на .NET 10, целевой TFM —
+`net10.0`; переход можно выполнять напрямую, промежуточный TFM не требуется.
+Для более ранних версий .NET Core определи поддерживаемый путь миграции по
+актуальным руководствам Microsoft и типу проекта.
 Для специальных приложений используй правильный TFM и workload по документации
 соответствующего стека (например, Windows-specific TFM для desktop, либо
 поддерживаемый TFM/модель для MAUI и Azure Functions). Не переводить проекты
-`net5.0`/`net8.0` механически в `net10.0`, если тип приложения требует иного.
+механически в `net10.0`, если тип приложения требует иного.
 
-Переход с .NET 5 или 8 можно выполнять напрямую: не вводи промежуточные целевые
-версии автоматически. Изучи релевантные breaking changes для исходной версии и
-каждой последующей major-версии до 10, а также руководства конкретных стеков и
-пакетов. Промежуточный шаг допустим только при конкретном подтверждённом
-ограничении, с объяснением причины.
+Изучи релевантные breaking changes для исходной версии и каждой последующей
+major-версии до 10, а также руководства конкретных стеков и пакетов. Не вводи
+промежуточные целевые версии автоматически; промежуточный шаг допустим только
+при конкретном подтверждённом ограничении, с объяснением причины.
 
 ### Библиотеки на .NET Standard
 
@@ -88,13 +96,57 @@ TFM при восстановлении пакетов сама по себе н
 - workloads, RID, архитектуры и специфичные настройки publish/trim/AOT, если они
   используются.
 
-Меняй только необходимые версии. Обновляй согласованные `Microsoft.AspNetCore.*`,
-`Microsoft.Extensions.*`, EF Core и другие пакеты согласно их поддержке .NET 10
-и собственным правилам версионирования. Не повышай автоматически все сторонние
-зависимости до latest. Проверь package source, lock files, транзитивные
-зависимости, устаревшие/заменённые пакеты и совместимость каждого важного
-провайдера или генератора кода. Сохраняй закрепление SDK и версий пакетов, если
-оно применяется в проекте.
+Для контейнеризированных ASP.NET Core приложений сравни старый и новый базовые
+образы и фактическую конфигурацию запуска. В официальных Linux-образах .NET 8+
+порт ASP.NET Core по умолчанию изменился с 80 на 8080; проверь `ASPNETCORE_HTTP_PORTS`
+(или явно заданный `ASPNETCORE_URLS`), `EXPOSE`, port mapping, reverse proxy и
+порты Kubernetes Service, liveness/readiness probes и health checks. Приложения,
+использующие старый `WebHost.CreateDefaultBuilder`, могут не учитывать
+`ASPNETCORE_HTTP_PORTS` — проверь фактический listener, а не только переменную.
+В Linux-образах .NET 8+ также появился пользователь `app`, но он не включается
+автоматически: если Dockerfile переводится на `USER app`, проверь доступ к файлам,
+каталогам записи, сертификатам и портам. На Linux непривилегированный пользователь
+обычно не может слушать порт ниже 1024 без дополнительных полномочий.
+
+Инвентаризируй прямые **и транзитивные** NuGet-пакеты во всех проектах:
+`PackageReference`, `packages.config`, `Directory.Packages.props`, lock-файлы,
+central/transitive pinning, локальные и приватные источники пакетов. Составь
+план для всего набора зависимостей, а не только для пакетов, чьи ошибки проявились
+при сборке: совместимость с новым TFM не гарантирует поддержку .NET 10 или
+совместимость пакетов друг с другом.
+
+Для каждого пакета проверь актуальные целевые framework, поддерживаемые версии,
+release notes и breaking changes на NuGet и в официальной документации
+поставщика. Особенно проверь:
+
+- **EF Core**: согласуй версию EF Core runtime, всех `Microsoft.EntityFrameworkCore.*`
+  пакетов, database provider (например, SQL Server/Npgsql/SQLite), `Design`,
+  `Tools` и `dotnet-ef`. Обычно эти компоненты должны быть на совместимой версии
+  одной major-линейки; проверь матрицу поддержки конкретного provider — он может
+  отставать от EF Core или не поддерживать выбранную версию. Не обновляй только
+  `TargetFramework` или только EF Core, не смешивай major-версии без явного
+  обоснования. Изучи breaking changes, изменения модели/миграций и SQL конкретной
+  версии.
+- **Пакеты Microsoft**: `Microsoft.AspNetCore.*`, `Microsoft.Extensions.*`,
+  `System.*`, SDK/build targets, analyzers и source generators. Согласуй версии
+  внутри связанных семейств и с target framework. Не добавляй отдельную ссылку
+  на пакет, уже предоставляемый shared framework, и не повышай каждый `System.*`
+  автоматически: проверь, нужен ли он проекту и какая версия действительно
+  совместима.
+- **Остальные системные и инфраструктурные библиотеки**: драйверы БД и
+  messaging, logging, configuration, authentication/identity, serialization,
+  HTTP clients, caching, mapping/validation, testing, mocking и генераторы кода.
+  Проверяй runtime-пакеты вместе с их extensions/providers, адаптерами и
+  design-time tools; несовместимый соседний пакет может ломать restore, запуск
+  или публикацию даже при успешной компиляции.
+
+Обновляй нужные пакеты согласованными группами, а не без разбора до `latest`.
+Если поддерживаемая версия недоступна, проект не может безопасно перейти на
+совместимый набор или обновление меняет контракт/поведение, зафиксируй блокер и
+предложи варианты; не подменяй пакет и не удаляй функциональность молча. После
+обновления проверь фактически разрешённый граф зависимостей, предупреждения
+NuGet, advisories, lock files и повторяемость restore. Сохраняй принятые в
+репозитории правила pinning и central package management.
 
 ## 4. Выполни миграцию итеративно
 
@@ -112,10 +164,29 @@ TFM при восстановлении пакетов сама по себе н
    обработка сигналов, файловая система/криптография, globalization, trimming,
    single-file/AOT, контейнерные образы и publish defaults — только там, где это
    применимо проекту.
-5. Для EF Core обнови согласованно runtime/provider/tools, проверь миграции и
-   сгенерированный SQL. Не выполняй миграции или destructive-команды против
-   production. Для multi-targeted проектов укажи `--framework` в командах `dotnet
-   ef`, если этого требует используемая версия инструмента.
+5. Проверь обновлённый набор runtime- и служебных пакетов и их фактические версии
+   после restore. Для EF Core обнови согласованно runtime/provider/tools/design,
+   проверь миграции, модель и сгенерированный SQL. Не выполняй миграции или
+   destructive-команды против production. Для multi-targeted проектов укажи
+   `--framework` в командах `dotnet ef`, если этого требует используемая версия
+   инструмента. Проверь локальный манифест `.config/dotnet-tools.json` и сравни
+   версию `dotnet-ef` с выбранными версиями EF Core и
+   `Microsoft.EntityFrameworkCore.Design`. Если инструмент уже закреплён локально,
+   обнови его до совместимой версии и восстанови инструменты:
+
+   ```sh
+   dotnet tool update dotnet-ef --version <compatible-version>
+   dotnet tool restore
+   ```
+
+   Если проект использует глобальный инструмент вместо локального манифеста:
+
+   ```sh
+   dotnet tool update --global dotnet-ef --version <compatible-version>
+   ```
+
+   Не обновляй инструмент до `latest` вслепую: выбери версию, совместимую с
+   EF Core и `Design` в проекте, и проверь `dotnet ef --version`.
 6. После каждого логического блока повторяй узкие build/tests; не смешивай
    несвязанный рефакторинг, замену библиотек или архитектурную модернизацию с
    обязательными для .NET 10 исправлениями.
@@ -173,6 +244,10 @@ breaking changes и рекомендации могут обновляться:
 - [ASP.NET Core migration guides](https://learn.microsoft.com/aspnet/core/migration/)
 - [Breaking changes in ASP.NET Core 10](https://learn.microsoft.com/aspnet/core/breaking-changes/10/overview)
 - [Breaking changes in EF Core 10](https://learn.microsoft.com/ef/core/what-is-new/ef-core-10.0/breaking-changes)
+- [EF Core CLI tools](https://learn.microsoft.com/ef/core/cli/dotnet)
+- [C# language versioning](https://learn.microsoft.com/dotnet/csharp/language-reference/language-versioning)
+- [Default ASP.NET Core container port changed to 8080](https://learn.microsoft.com/dotnet/core/compatibility/containers/8.0/aspnet-port)
+- [Non-root `app` user in .NET Linux images](https://learn.microsoft.com/dotnet/core/compatibility/containers/8.0/app-user)
 - [.NET Standard overview](https://learn.microsoft.com/dotnet/standard/net-standard)
 - [Cross-platform targeting for .NET libraries](https://learn.microsoft.com/dotnet/standard/library-guidance/cross-platform-targeting)
 - [GitHub Copilot upgrade overview](https://learn.microsoft.com/dotnet/core/porting/github-copilot-upgrade/overview)
