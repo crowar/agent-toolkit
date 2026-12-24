@@ -10,16 +10,31 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 CATALOG = Path(__file__).resolve().parents[1] / "references" / "catalog.tsv"
-VERSION = "0.3"
+VERSION = "0.4"
 LEVELS = ("S", "M", "L")
 COLUMNS = ("low", "base", "high")
+# Keep the existing role keys for JSON clients and show job titles to readers.
+ROLE_LABELS = {
+    "Анализ": "Системный аналитик",
+    "Архитектура": "Архитектор",
+    "Backend": "Backend-разработчик",
+    "БД": "Разработчик БД",
+    "Клиент": "Разработчик интерфейса",
+    "Дизайн": "UX/UI-дизайнер",
+    "Платформа": "Инженер платформы",
+    "QA": "Инженер по тестированию",
+}
 # Alternatives apply to a single named unit, never across the entire project.
 ALTERNATIVES = (
     {"AN1", "AN2"}, {"API1", "API2", "API3"}, {"INT1", "INT2", "INT3"},
     {"QA1", "QA2"}, {"NS2", "NS3", "NS7"}, {"DB5", "NS10"}, {"UI1", "WEB4"},
     {"UT1", "UT2"}, {"LIB1", "LIB2", "LIB3"}, {"SDK1", "SDK2", "SDK3"},
+    {"MON1", "OTEL3"}, {"MON3", "PL3"}, {"MON4", "PL3"},
+    {"SQL1", "SQL2", "DB5"}, {"DB4", "CF1", "CF2", "CF3"},
+    {"SQL1", "SQL2", "CF2"},
 )
-FIELDS = {"code", "qty", "unit", "hours", "reason", "role", "level", "title"}
+FIELDS = {"code", "qty", "unit", "hours", "reason", "role", "level", "title",
+          "architecture_reason"}
 
 
 def required(value, label):
@@ -96,6 +111,8 @@ def item(raw, catalog):
         row["level"] = raw["level"]
     if "role" in raw:
         row["role"] = required(raw["role"], "роль")
+    if "architecture_reason" in raw:
+        row["architecture_reason"] = required(raw["architecture_reason"], "влияние архитектуры")
     row.update(code=code, qty=qty, unit=unit, reason=reason,
                total_hours=[v * qty for v in row["hours"]])
     return row
@@ -136,10 +153,13 @@ def calculate(items, day=8):
         days = [(v / day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) for v in hours]
         return {"hours": hours, "person_days": days}
 
+    architectural = [r for r in rows if r["code"].startswith("ARCH") or r.get("architecture_reason")]
     return {
         "catalog_version": VERSION, "hours_per_day": day, "scenarios": COLUMNS,
         "level": max((r["level"] for r in rows), key=LEVELS.index),
         "items": rows, "roles": {k: summary(v) for k, v in roles.items()},
+        "role_labels": {k: ROLE_LABELS.get(k, k) for k in roles},
+        "architecture_impact": summary(architectural) if architectural else None,
         "total": summary(rows),
     }
 
@@ -149,26 +169,35 @@ def cell(value):
 
 
 def markdown(report):
-    def values(seq):
-        return " | ".join(format(v, "f").replace(".", ",") for v in seq)
+    def values(seq, sep=" | "):
+        return sep.join(format(v, "f").replace(".", ",") for v in seq)
 
     print(f"Каталог {VERSION}, класс {report['level']}, "
           f"{report['hours_per_day']} ч в человеко-дне. Пилотные оценки.\n")
-    print("| Код | Работа | Роль | Класс | Кол-во | Мин., ч | База, ч | Макс., ч |")
+    print("Исполнитель показывает, кому отнесены часы работы. Один человек может совмещать несколько функций.\n")
+    print("| Код | Работа | Исполнитель | Класс | Кол-во | Мин., ч | База, ч | Макс., ч |")
     print("|---|---|---|:---:|---:|---:|---:|---:|")
     for r in report["items"]:
         label = r["title"] + (f" ({r['unit']})" if r["unit"] else "")
-        print(f"| {r['code']} | {cell(label)} | {cell(r['role'])} | {r['level']} "
+        print(f"| {r['code']} | {cell(label)} | {cell(report['role_labels'][r['role']])} | {r['level']} "
               f"| {r['qty']} | {values(r['total_hours'])} |")
-    print("\n| Роль | Мин., ч | База, ч | Макс., ч | Мин., чел.-дн. | База, чел.-дн. | Макс., чел.-дн. |")
+    print("\n| Исполнитель | Мин., ч | База, ч | Макс., ч | Мин., чел.-дн. | База, чел.-дн. | Макс., чел.-дн. |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     for role, data in [*report["roles"].items(), ("**Итого**", report["total"])]:
-        print(f"| {cell(role)} | {values(data['hours'])} | {values(data['person_days'])} |")
+        label = report["role_labels"].get(role, role)
+        print(f"| {cell(label)} | {values(data['hours'])} | {values(data['person_days'])} |")
+    impact = report["architecture_impact"]
+    if impact:
+        print("\nИз них на работы, обусловленные архитектурой, "
+              f"{values(impact['hours'], ' / ')} ч (мин. / база / макс.).")
     print("\nГраницы отражают сценарии одного объёма. Срок и внешние ожидания считаются отдельно.")
     for r in report["items"]:
-        if r["reason"]:
+        if r["reason"] or r.get("architecture_reason"):
             label = f"{r['code']} {cell(r['unit'])}".strip()
-            print(f"\n{label} — {cell(r['reason'])}")
+            if r["reason"]:
+                print(f"\n{label} — {cell(r['reason'])}")
+            if r.get("architecture_reason"):
+                print(f"\n{label} (архитектура) — {cell(r['architecture_reason'])}")
 
 
 def main():

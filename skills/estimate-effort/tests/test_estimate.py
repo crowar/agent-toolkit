@@ -98,7 +98,7 @@ class TestEffort(unittest.TestCase):
         for codes, hours, days in examples:
             with self.subTest(codes=codes):
                 result = self.report(*codes.split())
-                self.assertEqual(result["catalog_version"], "0.3")
+                self.assertEqual(result["catalog_version"], "0.4")
                 self.assertEqual(result["level"], "M")
                 self.assertEqual(result["total"], {"hours": hours, "person_days": days})
 
@@ -136,6 +136,77 @@ class TestEffort(unittest.TestCase):
         self.assertEqual(result["level"], "L")
         self.assertEqual(result["roles"]["Backend"]["hours"], [26, 52, 104])
         self.assertEqual(result["roles"]["Платформа"]["hours"], [3, 6, 12])
+
+    def test_monitoring_and_database_choices(self):
+        examples = [
+            ("MON1 PL3", "M", [4, 8, 16]),
+            ("MON1 MON2 MON3 MON4", "M", [6, 12, 24]),
+            ("SQL3 SQL1", "S", [2, 4, 8]),
+            ("SQL2 CF1", "M", [5, 10, 20]),
+            ("CF2", "M", [4, 8, 16]),
+            ("CF3 DB5", "L", [16, 32, 64]),
+        ]
+        for codes, level, hours in examples:
+            with self.subTest(codes=codes):
+                result = self.report(*codes.split())
+                self.assertEqual(result["total"]["hours"], hours)
+                self.assertEqual(result["level"], level)
+                self.assertIsNone(result["architecture_impact"])
+
+    def test_no_duplicated_metrics_scripts_or_migrations(self):
+        for first, second in [
+            ("MON1", "OTEL3"), ("MON3", "PL3"), ("PL3", "MON4"), ("SQL1", "SQL2"),
+            ("DB5", "SQL2"), ("DB4", "CF1"), ("CF2", "DB4"), ("CF3", "DB4"),
+            ("CF1", "CF2"), ("CF1", "CF3"), ("CF3", "CF2"), ("SQL1", "CF2"),
+        ]:
+            with self.subTest(first=first, second=second):
+                data = [{"code": first, "unit": "Orders"}, {"code": second, "unit": "orders"}]
+                failed = run("--input", "-", data=data)
+                self.assertEqual(failed.returncode, 2)
+                self.assertIn("выберите", failed.stderr)
+                self.assertEqual(failed.stdout, "")
+        data = [{"code": "CF1", "unit": "Orders"}, {"code": "DB4", "unit": "Prices"}]
+        self.assertEqual(self.report("--input", "-", data=data)["total"]["hours"], [4, 8, 16])
+
+    def test_architecture_impact_is_a_subset_in_all_scenarios(self):
+        data = [
+            {"code": "BL1", "unit": "Лимит"},
+            {"code": "ARCH3", "unit": "Лимиты", "architecture_reason": "Разные типы"},
+        ]
+        report = self.report("--input", "-", data=data)
+        self.assertEqual(report["level"], "M")
+        self.assertEqual(report["architecture_impact"]["hours"], [3, 6, 12])
+        self.assertEqual(report["total"]["hours"], [4, 9, 17])
+        data.append({"code": "EV2", "qty": 2, "architecture_reason": "Два потребителя"})
+        report = self.report("--input", "-", "--day", "6", data=data)
+        self.assertEqual(report["architecture_impact"]["hours"], [9, 18, 36])
+        self.assertEqual(report["architecture_impact"]["person_days"], [1.5, 3, 6])
+        self.assertEqual(report["total"]["hours"], [10, 21, 41])
+        output = run("--input", "-", data=data).stdout
+        self.assertIn("9 / 18 / 36 ч", output)
+        self.assertIn("Два потребителя", output)
+        data[-1]["architecture_reason"] = " "
+        self.assertEqual(run("--input", "-", data=data).returncode, 2)
+
+    def test_design_implementation_and_executor_labels(self):
+        report = self.report("ARCH1", "ARCH2", "ARCH4", "SQL2")
+        self.assertEqual(report["level"], "L")
+        self.assertEqual(report["architecture_impact"]["hours"], [16, 32, 64])
+        self.assertEqual(report["total"]["hours"], [19, 38, 76])
+        self.assertEqual(report["role_labels"]["Архитектура"], "Архитектор")
+        self.assertEqual(report["role_labels"]["БД"], "Разработчик БД")
+        data = [{"code": "SQL2", "role": "Backend", "reason": "Готовит команда сервиса"},
+                "CF1", {"code": "MON3", "role": "SRE", "reason": "Дежурная команда"}]
+        report = self.report("--input", "-", data=data)
+        self.assertEqual(report["role_labels"], {"Backend": "Backend-разработчик", "SRE": "SRE"})
+        self.assertEqual(report["roles"]["Backend"]["hours"], [5, 10, 20])
+        self.assertEqual(report["total"]["hours"], [6, 12, 24])
+        output = run("AN1", "WEB4", "QA1", "PL3", "SQL1", "ARCH1", "CF1").stdout
+        for label in ("Исполнитель", "Системный аналитик", "Разработчик интерфейса",
+                      "Инженер по тестированию", "Инженер платформы", "Разработчик БД",
+                      "Архитектор", "Backend-разработчик"):
+            self.assertIn(f"| {label} |", output)
+        self.assertNotIn("| Роль |", output)
 
     def test_markdown(self):
         result = run("API1=3", "DB1")
