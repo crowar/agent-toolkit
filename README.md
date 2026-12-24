@@ -51,6 +51,14 @@ Python-зависимости и авторизацию внешних серв�
 
 ### Технические навыки
 
+#### Планирование разработки
+
+- [estimate-effort](skills/estimate-effort/SKILL.md) — оценка трудоёмкости
+  backend, веб- и мобильных проектов по видам работ, включая SQL и NoSQL.
+  Показывает диапазон в часах и человеко-днях по ролям. Для автоматического
+  расчёта нужен Python 3 со стандартной библиотекой.
+  `npx skills add https://github.com/crowar/agent-toolkit --skill estimate-effort`
+
 #### CI и качество кода
 
 - [fix-ci-failures](skills/fix-ci-failures/SKILL.md) — диагностика GitLab CI,
