@@ -54,7 +54,8 @@ Python-зависимости и авторизацию внешних серв�
 #### Планирование разработки
 
 - [estimate-effort](skills/estimate-effort/SKILL.md) — оценка трудоёмкости
-  backend, веб- и мобильных проектов по видам работ, включая SQL и NoSQL.
+  backend, веб- и мобильных проектов. Учитывает SQL и NoSQL, логирование,
+  unit-тесты, OpenTelemetry, обновление библиотек и миграцию SDK.
   Показывает диапазон в часах и человеко-днях по ролям. Для автоматического
   расчёта нужен Python 3 со стандартной библиотекой.
   `npx skills add https://github.com/crowar/agent-toolkit --skill estimate-effort`

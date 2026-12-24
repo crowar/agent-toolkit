@@ -10,13 +10,14 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 CATALOG = Path(__file__).resolve().parents[1] / "references" / "catalog.tsv"
-VERSION = "0.2"
+VERSION = "0.3"
 LEVELS = ("S", "M", "L")
 COLUMNS = ("low", "base", "high")
 # Alternatives apply to a single named unit, never across the entire project.
 ALTERNATIVES = (
     {"AN1", "AN2"}, {"API1", "API2", "API3"}, {"INT1", "INT2", "INT3"},
     {"QA1", "QA2"}, {"NS2", "NS3", "NS7"}, {"DB5", "NS10"}, {"UI1", "WEB4"},
+    {"UT1", "UT2"}, {"LIB1", "LIB2", "LIB3"}, {"SDK1", "SDK2", "SDK3"},
 )
 FIELDS = {"code", "qty", "unit", "hours", "reason", "role", "level", "title"}
 

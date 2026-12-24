@@ -89,6 +89,54 @@ class TestEffort(unittest.TestCase):
         items[1]["unit"] = "invoice"
         self.assertEqual(self.report("--input", "-", data=items)["total"]["hours"], [5, 10, 20])
 
+    def test_engineering_examples(self):
+        examples = [
+            ("LOG1=2 OTEL1 OTEL4", [7, 14, 28], [0.88, 1.75, 3.50]),
+            ("UT3 UT1=3 UT2=2", [11, 22, 44], [1.38, 2.75, 5.50]),
+            ("SDK2=2 SDK4 LIB1", [16, 32, 64], [2, 4, 8]),
+        ]
+        for codes, hours, days in examples:
+            with self.subTest(codes=codes):
+                result = self.report(*codes.split())
+                self.assertEqual(result["catalog_version"], "0.3")
+                self.assertEqual(result["level"], "M")
+                self.assertEqual(result["total"], {"hours": hours, "person_days": days})
+
+    def test_shared_observability_pipeline_counted_once(self):
+        result = self.report("LOG2", "LOG3", "OTEL2", "OTEL3", "OTEL5", "PL3")
+        self.assertEqual(result["roles"]["Backend"]["hours"], [9, 18, 36])
+        self.assertEqual(result["roles"]["Платформа"]["hours"], [7, 14, 28])
+        self.assertEqual(result["total"]["hours"], [16, 32, 64])
+
+    def test_technical_work_for_web_client(self):
+        items = [
+            {"code": code, "role": "Клиент", "reason": "Изменения в веб-клиенте"}
+            for code in ("UT2", "LIB2", "SDK1")
+        ]
+        result = self.report("--input", "-", data=items)
+        self.assertEqual(list(result["roles"]), ["Клиент"])
+        self.assertEqual(result["total"]["hours"], [8, 16, 32])
+
+    def test_migration_alternatives_require_distinct_units(self):
+        for group in (("UT1", "UT2"), ("LIB1", "LIB2", "LIB3"), ("SDK1", "SDK2", "SDK3")):
+            for i, code in enumerate(group):
+                for other in group[i + 1:]:
+                    with self.subTest(first=code, second=other):
+                        items = [{"code": code, "unit": "Core"}, {"code": other, "unit": "core"}]
+                        failed = run("--input", "-", data=items)
+                        self.assertEqual(failed.returncode, 2)
+                        self.assertIn("выберите", failed.stderr)
+                        self.assertEqual(failed.stdout, "")
+        result = self.report("--input", "-", data=[
+            {"code": "LIB3", "unit": "shared-client"},
+            {"code": "SDK3", "unit": "common"},
+            {"code": "SDK2", "unit": "orders"},
+            {"code": "SDK4", "unit": "pipeline"},
+        ])
+        self.assertEqual(result["level"], "L")
+        self.assertEqual(result["roles"]["Backend"]["hours"], [26, 52, 104])
+        self.assertEqual(result["roles"]["Платформа"]["hours"], [3, 6, 12])
+
     def test_markdown(self):
         result = run("API1=3", "DB1")
         self.assertEqual(result.returncode, 0)
