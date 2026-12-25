@@ -10,9 +10,10 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 CATALOG = Path(__file__).resolve().parents[1] / "references" / "catalog.tsv"
-VERSION = "0.5"
+VERSION = "0.6"
 LEVELS = ("S", "M", "L")
 COLUMNS = ("low", "base", "high")
+BASE_INDEX = COLUMNS.index("base")
 GRADES = ("junior", "middle", "senior")
 GRADE_FILE = CATALOG.with_name("grades.json")
 # Keep the existing role keys for JSON clients and show job titles to readers.
@@ -188,7 +189,10 @@ def calculate(items, day=8, grade="middle", compare=False, factor_file=GRADE_FIL
                 amounts = [v * factors[alternative] * r["qty"] for v in r["middle_hours"]]
             hours = [a + b for a, b in zip(hours, amounts)]
         days = [(v / day).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) for v in hours]
-        return {"hours": hours, "person_days": days}
+        return {
+            "hours": hours, "person_days": days,
+            "base_hours": hours[BASE_INDEX], "base_person_days": days[BASE_INDEX],
+        }
 
     def totals(group):
         result = {"total": summary(group)}

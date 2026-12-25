@@ -99,9 +99,39 @@ class TestEffort(unittest.TestCase):
         for codes, hours, days in examples:
             with self.subTest(codes=codes):
                 result = self.report(*codes.split())
-                self.assertEqual(result["catalog_version"], "0.5")
+                self.assertEqual(result["catalog_version"], "0.6")
                 self.assertEqual(result["level"], "M")
-                self.assertEqual(result["total"], {"hours": hours, "person_days": days})
+                self.assertEqual(result["total"], {
+                    "hours": hours, "person_days": days,
+                    "base_hours": hours[1], "base_person_days": days[1],
+                })
+
+    def test_scalar_base_values_for_every_summary(self):
+        report = self.report("API1=2", "ARCH3", "QA1", "--grade", "senior",
+                             "--compare-grades", "--day", "6")
+        summaries = [report["total"], report["architecture_impact"],
+                     *report["roles"].values(), *report["grade_totals"].values(),
+                     *report["grade_comparison"].values()]
+        for task in report["subtasks"]:
+            summaries.extend([task["total"], *task["grade_comparison"].values()])
+        base = report["scenarios"].index("base")
+        for summary in summaries:
+            for field in ("hours", "person_days"):
+                scalar = summary["base_" + field]
+                self.assertIn(type(scalar), (int, float))
+                self.assertEqual(scalar, summary[field][base])
+        self.assertEqual(report["total"]["base_hours"], 14.4)
+        self.assertEqual(report["total"]["base_person_days"], 2.4)
+        self.assertEqual(report["grade_comparison"]["junior"]["base_hours"], 20)
+
+    def test_scalar_base_uses_unrounded_total_and_middle_by_default(self):
+        data = [{"code": "API1", "unit": unit, "hours": [0.5, 1, 4], "reason": "Аналог"}
+                for unit in ("orders", "products")]
+        report = self.report("--input", "-", data=data)
+        self.assertEqual(report["total"]["hours"], [1, 2, 8])
+        self.assertEqual(report["total"]["base_hours"], 2)
+        self.assertEqual([s["total"]["base_person_days"] for s in report["subtasks"]], [0.13, 0.13])
+        self.assertEqual(report["total"]["base_person_days"], 0.25)
 
     def test_shared_observability_pipeline_counted_once(self):
         result = self.report("LOG2", "LOG3", "OTEL2", "OTEL3", "OTEL5", "PL3")

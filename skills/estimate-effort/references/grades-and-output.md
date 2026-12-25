@@ -53,6 +53,13 @@
 числами, используй точку для дробной части. В каждом массиве оценок порядок
 соответствует `scenarios`. В случае запроса своей схемы соблюдай её.
 
+Для записи в БД используй `total.base_hours` и `total.base_person_days`.
+Эти числа совпадают со значениями сценария `base` в массивах `hours` и
+`person_days` после применения грейда и количества. Бери базу из расчёта,
+не вычисляй среднее границ. Суммируй часы до перевода в дни. Те же поля
+есть в `subtasks[].total`, каждом варианте `grade_comparison`, итогах по
+исполнителям и грейдам, а также в `architecture_impact`, когда он заполнен.
+
 В коротком ответе оставь перечисленные ниже поля. В `subtasks` укажи
 содержательные названия. Добавь `grade_comparison` в каждой подзадаче и в корне
 при сравнении. При смешанных назначениях сохрани `items` и `grade_totals`.
@@ -64,17 +71,32 @@
 
 ```json
 {
-  "catalog_version": "0.5",
+  "catalog_version": "0.6",
   "grade": "middle",
   "grade_factors": {"junior": 1.25, "middle": 1, "senior": 0.9},
   "hours_per_day": 8,
   "scenarios": ["low", "base", "high"],
   "level": "S",
   "subtasks": [
-    {"name": "Простой метод API", "total": {"hours": [2, 4, 6], "person_days": [0.25, 0.5, 0.75]}},
-    {"name": "Добавление метрики", "total": {"hours": [1, 2, 4], "person_days": [0.13, 0.25, 0.5]}}
+    {
+      "name": "Простой метод API",
+      "total": {
+        "hours": [2, 4, 6], "person_days": [0.25, 0.5, 0.75],
+        "base_hours": 4, "base_person_days": 0.5
+      }
+    },
+    {
+      "name": "Добавление метрики",
+      "total": {
+        "hours": [1, 2, 4], "person_days": [0.13, 0.25, 0.5],
+        "base_hours": 2, "base_person_days": 0.25
+      }
+    }
   ],
-  "total": {"hours": [3, 6, 10], "person_days": [0.38, 0.75, 1.25]},
+  "total": {
+    "hours": [3, 6, 10], "person_days": [0.38, 0.75, 1.25],
+    "base_hours": 6, "base_person_days": 0.75
+  },
   "assumptions": ["Только разработка по образцу", "Экспорт метрик уже настроен"]
 }
 ```
