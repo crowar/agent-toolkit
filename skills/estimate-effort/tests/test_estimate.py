@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -98,7 +99,7 @@ class TestEffort(unittest.TestCase):
         for codes, hours, days in examples:
             with self.subTest(codes=codes):
                 result = self.report(*codes.split())
-                self.assertEqual(result["catalog_version"], "0.4")
+                self.assertEqual(result["catalog_version"], "0.5")
                 self.assertEqual(result["level"], "M")
                 self.assertEqual(result["total"], {"hours": hours, "person_days": days})
 
@@ -207,6 +208,112 @@ class TestEffort(unittest.TestCase):
                       "Архитектор", "Backend-разработчик"):
             self.assertIn(f"| {label} |", output)
         self.assertNotIn("| Роль |", output)
+
+    def test_defaults_are_middle_and_plain_text_independently(self):
+        plain = run("API1", "DB1")
+        self.assertEqual(plain.returncode, 0)
+        self.assertIn("Middle ×1", plain.stdout)
+        self.assertIn("| **Итого** | 3 | 6 | 10 |", plain.stdout)
+        self.assertNotIn("Junior", plain.stdout)
+        self.assertIn("Senior ×0,9", run("API1", "--grade", "Senior").stdout)
+        self.assertIn("Middle ×1", run("--input", "-", data=["API1"]).stdout)
+        report = self.report("API1", "DB1")
+        self.assertEqual(report, self.report("API1", "DB1", "--grade", "middle"))
+        self.assertEqual(report["grade"], "middle")
+        self.assertEqual(report["grade_factors"], {"junior": 1.25, "middle": 1, "senior": 0.9})
+        self.assertEqual(report["total"]["hours"], [3, 6, 10])
+        self.assertNotIn("grade_comparison", report)
+        self.assertEqual(len(report["subtasks"]), 2)
+        self.assertEqual(report["subtasks"][0]["total"]["hours"], [2, 4, 6])
+
+    def test_comparison_matches_three_independent_estimates(self):
+        codes = ["API1=2", "DB1=2", "ARCH3", "--day", "6"]
+        report = self.report(*codes, "--grade", "all")
+        self.assertEqual(report, self.report(*codes, "--compare-grades"))
+        self.assertEqual(report["grade"], "middle")
+        self.assertEqual(report["total"]["hours"], [9, 18, 32])
+        for grade in ("junior", "middle", "senior"):
+            single = self.report(*codes, "--grade", grade)
+            self.assertEqual(single["total"], report["grade_comparison"][grade])
+            self.assertEqual(single["level"], "M")
+            self.assertEqual(single["roles"]["Backend"], single["total"])
+            self.assertEqual(single["grade_totals"], {grade: single["total"]})
+            self.assertEqual(single["architecture_impact"], single["subtasks"][2]["total"])
+            for task, alternative in zip(single["subtasks"], report["subtasks"]):
+                self.assertEqual(task["total"], alternative["grade_comparison"][grade])
+        self.assertEqual(report["grade_comparison"]["junior"]["hours"], [11.25, 22.5, 40])
+        self.assertEqual(report["grade_comparison"]["senior"]["hours"], [8.1, 16.2, 28.8])
+        self.assertEqual(report["grade_comparison"]["senior"]["person_days"], [1.35, 2.7, 4.8])
+        plain = run(*codes, "--compare-grades").stdout
+        self.assertIn("Junior ×1,25 | Middle ×1 | Senior ×0,9", plain)
+        self.assertIn("**Итого, чел.-дн.**", plain)
+
+    def test_grouped_subtasks_and_fixed_grades(self):
+        data = [
+            {"code": "API1", "subtask": "Чтение заказа", "unit": "GET /orders/{id}"},
+            {"code": "DB1", "subtask": "Чтение заказа", "unit": "Заказ по ключу"},
+            {"code": "QA1", "subtask": "Приёмка", "grade": "Middle"},
+            {"code": "AN2", "subtask": "Анализ", "qty": 0},
+        ]
+        report = self.report("--input", "-", "--grade", "senior", "--compare-grades", data=data)
+        self.assertEqual([s["name"] for s in report["subtasks"]], ["Чтение заказа", "Приёмка"])
+        self.assertEqual(report["grade"], "senior")
+        self.assertEqual(report["total"], report["grade_comparison"]["senior"])
+        self.assertEqual(report["total"]["hours"], [3.7, 7.4, 13])
+        self.assertEqual(report["total"]["person_days"], [0.46, 0.93, 1.63])
+        self.assertEqual(report["grade_comparison"]["junior"]["hours"], [4.75, 9.5, 16.5])
+        self.assertEqual(report["grade_comparison"]["middle"]["hours"], [4, 8, 14])
+        self.assertEqual(report["grade_totals"]["middle"], report["roles"]["QA"])
+        self.assertEqual(report["grade_totals"]["senior"], report["subtasks"][0]["total"])
+        self.assertTrue(report["items"][2]["grade_fixed"])
+        self.assertFalse(report["items"][0]["grade_fixed"])
+        for alt in report["subtasks"][1]["grade_comparison"].values():
+            self.assertEqual(alt, report["roles"]["QA"])
+        plain = run("--input", "-", "--grade", "senior", data=data).stdout
+        self.assertIn("| Чтение заказа | 2,7 | 5,4 | 9,0 |", plain)
+        self.assertIn("| Грейд исполнителя |", plain)
+
+    def test_custom_hours_are_scaled_once_and_not_rounded_per_unit(self):
+        data = [{"code": "API1", "hours": [1, 2.5, 3], "qty": 3, "reason": "Аналог Middle"}]
+        report = self.report("--input", "-", "--grade", "JUNIOR", data=data)
+        row = report["items"][0]
+        self.assertEqual(row["middle_hours"], [1, 2.5, 3])
+        self.assertEqual(row["hours"], [1.25, 3.125, 3.75])
+        self.assertEqual(row["total_hours"], [3.75, 9.375, 11.25])
+        self.assertEqual(report["total"]["hours"], row["total_hours"])
+        self.assertEqual(report["total"]["person_days"], [0.47, 1.17, 1.41])
+
+    def test_override_grade_factors_and_reject_invalid_configs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "grades.json"
+            args = ("API1", "--grade", "all", "--grade-factors", str(file))
+            factors = {"junior": 1.4, "middle": 1, "senior": 0.8}
+            file.write_text(json.dumps(factors), encoding="utf-8")
+            report = self.report(*args)
+            self.assertEqual(report["grade_factors"], factors)
+            self.assertEqual(report["grade_comparison"]["junior"]["hours"], [2.8, 5.6, 8.4])
+            self.assertEqual(report["grade_comparison"]["senior"]["hours"], [1.6, 3.2, 4.8])
+            for bad in [{}, [], dict(factors, middle=2), dict(factors, senior=0),
+                        dict(factors, junior=-1), dict(factors, senior=True)]:
+                file.write_text(json.dumps(bad), encoding="utf-8")
+                result = run(*args, "--json")
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def test_grade_is_not_complexity_and_subtasks_do_not_bypass_duplicates(self):
+        self.assertEqual(run("API1", "--grade", "L").returncode, 2)
+        for data in [
+            [{"code": "API1", "grade": "S"}],
+            [{"code": "API1", "grade": "all"}],
+            [{"code": "API1", "grade": None}],
+            [{"code": "API1", "level": "junior", "reason": "x"}],
+            [{"code": "API1", "subtask": "  "}],
+            [{"code": "DB4", "subtask": "A", "unit": "orders"},
+             {"code": "CF1", "subtask": "B", "unit": "orders", "grade": "senior"}],
+        ]:
+            result = run("--input", "-", "--json", data=data)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
 
     def test_markdown(self):
         result = run("API1=3", "DB1")
